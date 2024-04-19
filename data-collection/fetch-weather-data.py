@@ -5,7 +5,8 @@ import os
 
 
 def write_to_disk(current_datetime, data):
-    folder_path = os.path.join("data", ".", current_datetime.strftime("%Y-%m-%d"))
+    dirname = os.path.dirname(__file__)
+    folder_path = os.path.join(dirname, "data", ".", current_datetime.strftime("%Y-%m-%d"))
     if not os.path.exists(folder_path):
         os.makedirs(folder_path)
     file_name = current_datetime.strftime("%Y-%m-%dT%H-%M-%S") + ".json"
@@ -34,12 +35,11 @@ def fetch_data():
                  (46.2376, 6.1092)]  # Genf
     variables = ["temperature_2m", "relative_humidity_2m", "surface_pressure", "cloud_cover"]
 
-    current_datetime = datetime.now()
+    current_datetime = datetime.utcnow() + timedelta(hours=2)  # we are in timezone UTC+2
     start_time = (current_datetime - timedelta(hours=12)).strftime("%Y-%m-%dT%H:00")
     end_time = (current_datetime + timedelta(days=7)).strftime("%Y-%m-%dT%H:00")
 
-    print(start_time)
-    print(end_time)
+    print("Fetching data...")
 
     params = {
         "models": models,
@@ -56,6 +56,7 @@ def fetch_data():
     if response.status_code == 200:
         data = response.json()
         write_to_disk(current_datetime, data)
+        print("Successfully fetched and logged data!")
     else:
         print("Error:", response.status_code)
 

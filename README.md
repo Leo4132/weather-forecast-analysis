@@ -24,3 +24,18 @@
 	- 15 km
 	- temporal 1h
 	- update 6h
+
+### Locations
+
+| Latitude  | Longitude | Location     |
+|-----------|-----------|--------------|
+| 46.1709   | 8.7995    | Locarno      |
+| 46.8043   | 9.8372    | Davos        |
+| 46.2274   | 7.3556    | Sion         |
+| 46.02     | 7.7486    | Zermatt      |
+| 46.8804   | 8.6444    | Altdorf      |
+| 45.9369   | 7.8668    | Dufourspitze |
+| 47.5584   | 7.5733    | Basel        |
+| 47.3667   | 8.55      | Zürich       |
+| 46.9481   | 7.4474    | Bern         |
+| 46.2376   | 6.1092    | Genf         |
