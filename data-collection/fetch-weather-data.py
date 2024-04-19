@@ -12,7 +12,7 @@ def write_to_disk(current_datetime, data):
     file_name = current_datetime.strftime("%Y-%m-%dT%H-%M-%S") + ".json"
     file_path = os.path.join(folder_path, file_name)
     with open(file_path, "w") as json_file:
-        json.dump(data, json_file, indent=2)
+        json.dump(data, json_file)
 
 
 def fetch_data():
@@ -59,6 +59,7 @@ def fetch_data():
         print("Successfully fetched and logged data!")
     else:
         print("Error:", response.status_code)
+        exit(1)
 
 
 if __name__ == "__main__":
