@@ -1,10 +1,10 @@
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import col, from_json, explode, when, regexp_extract, to_timestamp, \
-    arrays_zip, unix_timestamp, abs, window
+    arrays_zip, unix_timestamp, abs, window, expr
 from pyspark.sql.types import StructField, ArrayType, IntegerType, FloatType, StructType, StringType
 
 PAST_ENTRIES = 12
-FUTURE_ENTRIES = 4  # TODO: change to 7 * 24
+FUTURE_ENTRIES = 7 * 24
 MODELS = ("ecmwf_aifs025", "bom_access_global", "gfs_seamless", "icon_seamless")
 VARIABLES = ("surface_pressure", "cloud_cover", "relative_humidity_2m", "temperature_2m")
 
@@ -15,6 +15,8 @@ spark = SparkSession \
     .builder \
     .appName("StructuredNetworkWordCount") \
     .getOrCreate()
+
+spark.conf.set("spark.sql.shuffle.partitions", 1)
 
 raw_lines = spark \
     .readStream \
@@ -39,12 +41,9 @@ json_schema = ArrayType(
 
 # Each location becomes its own row with a location id from 0 to 9.
 # target_time represents the time the forecast (and historical) data was created
-
-# TODO: remove filter to enable all locations
 parsed_df = raw_lines.select(explode(from_json("value", json_schema)).alias("parsed_json")) \
     .select("parsed_json.*") \
     .withColumn("location_id", when(col("location_id").isNull(), 0).otherwise(col("location_id"))) \
-    .filter(col("location_id") == 0) \
     .withColumn("creation_time", col("hourly.time")[PAST_ENTRIES]) \
     .select("creation_time", "location_id", "hourly.*") \
     .melt(ids=["creation_time", "location_id", "time"], values=None, variableColumnName='measurement',
@@ -62,48 +61,54 @@ parsed_df = raw_lines.select(explode(from_json("value", json_schema)).alias("par
     .withColumn("forecast_delta",
                 ((unix_timestamp("target_time") - unix_timestamp('creation_time')) / 3600).cast("int"))
 
-# query = parsed_df \
-#    .writeStream \
-#    .outputMode("append") \
-#    .format("console") \
-#    .start()
-
-# parsed_df.printSchema()
-
-
-# grouped_df = parsed_df.withWatermark().groupby("location_id", "variable", "model", "target_time")
-
+# TODO: check whether past values are correct
 measured_values_df = parsed_df.filter(col("forecast_delta") == 0) \
-    .withWatermark("target_time", "1 hours") \
-    .drop("creation_time", "forecast_delta")  # TODO: check whether past values are correct
+    .drop("creation_time", "forecast_delta") \
+    .withWatermark("target_time", "1 hours")
 
 forecasted_values_df = parsed_df.filter((col("forecast_delta") > 0) & (col("value").isNotNull())) \
-    .withWatermark("creation_time", str(FUTURE_ENTRIES + 1) + " hours") \
     .withColumnRenamed("value", "predicted_value") \
+    .withColumnRenamed("creation_time", "f_creation_time") \
+    .withColumnRenamed("location_id", "f_location_id") \
+    .withColumnRenamed("variable", "f_variable") \
+    .withColumnRenamed("model", "f_model") \
+    .withColumnRenamed("target_time", "f_target_time") \
+    .withColumnRenamed("forecast_delta", "f_forecast_delta") \
+    .withWatermark("f_creation_time", "1 hours")
 
-joined_df = measured_values_df.join(forecasted_values_df, ["location_id", "variable", "model", "target_time"]) \
+joined_df = measured_values_df.join(forecasted_values_df,
+                                    expr(f"""
+                                    location_id = f_location_id AND 
+                                    variable = f_variable AND
+                                    model = f_model AND
+                                    target_time = f_target_time AND
+                                    target_time <= f_creation_time + interval {FUTURE_ENTRIES} hours
+                                    """)
+                                    ) \
     .withColumn("error", abs(col("value") - col("predicted_value"))) \
-    .drop("value", "predicted_value")
+    .drop("value", "predicted_value", "f_variable", "f_model", "f_target_time")
 
 joined_df = joined_df \
     .withColumn("forecast_window",
-                when(joined_df.forecast_delta <= 3, "short")
-                .when((joined_df.forecast_delta > 3) & (joined_df.forecast_delta <= 72), "medium")
+                when(joined_df.f_forecast_delta <= 24, "short")
+                .when((joined_df.f_forecast_delta > 24) & (joined_df.f_forecast_delta <= 72), "medium")
                 .otherwise("long")) \
-    .drop("forecast_delta")
+    .drop("f_forecast_delta")
 
 grouped_df = joined_df \
     .groupBy(
-    window("target_time", "1 days"),
-    "location_id", "variable", "model", "forecast_window") \
+        window("target_time", "24 hours"),
+        "location_id", "variable", "model", "forecast_window") \
     .avg("error") \
     .withColumn("window_start", col("window.start")) \
     .drop("window")
 
-query = joined_df \
+query = grouped_df \
     .writeStream \
+    .trigger(processingTime="5000 milliseconds") \
     .outputMode("append") \
     .format("console") \
+    .option("numRows", 1000) \
     .start()
 
 # query = grouped_df \
