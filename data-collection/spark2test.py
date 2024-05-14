@@ -14,6 +14,8 @@ MODEL_PATTERN = "^(.+?)_(?:" + "|".join(MODELS) + ")"
 spark = SparkSession \
     .builder \
     .appName("StructuredNetworkWordCount") \
+    .config("spark.executor.memory", "12g") \
+    .config("spark.driver.memory", "8g") \
     .getOrCreate()
 
 spark.conf.set("spark.sql.shuffle.partitions", 1)
@@ -105,11 +107,12 @@ grouped_df = joined_df \
 
 query = grouped_df \
     .writeStream \
-    .trigger(processingTime="5000 milliseconds") \
     .outputMode("append") \
     .format("console") \
     .option("numRows", 1000) \
     .start()
+
+# For monitoring, open: http://localhost:4040/StreamingQuery/
 
 # query = grouped_df \
 #     .writeStream \
