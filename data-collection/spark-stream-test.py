@@ -1,5 +1,6 @@
 from pyspark.sql import SparkSession
-from pyspark.sql.functions import col, from_json, explode, schema_of_json, when, regexp_extract
+from pyspark.sql.functions import col, from_json, explode, schema_of_json, when, regexp_extract, to_timestamp, \
+    arrays_zip, unix_timestamp
 from pyspark.sql.types import StructField, ArrayType, IntegerType, FloatType, StructType, StringType
 
 PAST_ENTRIES = 12
@@ -32,15 +33,7 @@ for model in MODELS:
         hourly_units_fields.append(StructField(name, StringType()))
 json_schema = ArrayType(
     StructType([
-        # StructField("latitude", FloatType()),
-        # StructField("longitude", FloatType()),
-        # StructField("generationtime_ms", FloatType()),
-        # StructField("utc_offset_seconds", IntegerType()),
-        # StructField("timezone", StringType()),
-        #  StructField("timezone_abbreviation", StringType()),
-        # StructField("elevation", FloatType()),
         StructField("location_id", IntegerType()),
-        #StructField("hourly_units", StructType(hourly_units_fields)),
         StructField("hourly", StructType(hourly_fields))
     ])
 )
@@ -50,17 +43,27 @@ json_schema = ArrayType(
 parsed_df = raw_lines.select(explode(from_json("value", json_schema)).alias("parsed_json")) \
     .select("parsed_json.*") \
     .withColumn("location_id", when(col("location_id").isNull(), 0).otherwise(col("location_id"))) \
-    .withColumn("target_time", col("hourly.time")[PAST_ENTRIES]) \
-    .select("target_time", "location_id", "hourly.*") \
-    .melt(ids=["target_time", "location_id", "time"], values=None, variableColumnName='measurement', valueColumnName='value') \
+    .withColumn("creation_time", col("hourly.time")[PAST_ENTRIES]) \
+    .select("creation_time", "location_id", "hourly.*") \
+    .melt(ids=["creation_time", "location_id", "time"], values=None, variableColumnName='measurement', valueColumnName='value') \
+    .withColumn("creation_time", to_timestamp("creation_time", "yyyy-MM-dd'T'HH:mm")) \
     .withColumn("variable", regexp_extract("measurement", MODEL_PATTERN, 1)) \
     .withColumn("model", regexp_extract("measurement", VARIABLE_PATTERN, 1)) \
-    .drop("measurement")
+    .drop("measurement") \
+    .withColumn("time_value", arrays_zip("time", "value")) \
+    .drop("time", "value") \
+    .withColumn("time_value", explode("time_value")) \
+    .withColumn("target_time", to_timestamp(col("time_value.time"), "yyyy-MM-dd'T'HH:mm")) \
+    .withColumn("value", col("time_value.value")) \
+    .drop("time_value") \
+    .withColumn("forecast_delta", ((unix_timestamp("target_time") - unix_timestamp('creation_time')) / 3600).cast("int"))
 
 query = parsed_df \
     .writeStream \
     .outputMode("append") \
     .format("console") \
     .start()
+
+parsed_df.printSchema()
 
 query.awaitTermination()
