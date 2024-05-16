@@ -16,6 +16,8 @@ spark = SparkSession \
     .appName("StructuredNetworkWordCount") \
     .config("spark.executor.memory", "12g") \
     .config("spark.driver.memory", "8g") \
+    .master("local[*]") \
+    .config("spark.jars", "lib/postgresql-42.7.3.jar") \
     .getOrCreate()
 
 spark.conf.set("spark.sql.shuffle.partitions", 1)
@@ -98,29 +100,40 @@ joined_df = joined_df \
     .drop("f_forecast_delta")
 
 grouped_df = joined_df \
-    .groupBy(
-        window("target_time", "24 hours"),
-        "location_id", "variable", "model", "forecast_window") \
+    .groupBy(window("target_time", "24 hours"), "location_id", "variable", "model", "forecast_window") \
     .avg("error") \
     .withColumn("window_start", col("window.start")) \
     .drop("window")
 
-query = grouped_df \
-    .writeStream \
-    .outputMode("append") \
-    .format("console") \
-    .option("numRows", 1000) \
-    .start()
 
-# For monitoring, open: http://localhost:4040/StreamingQuery/
+def foreach_batch_function(df, epoch_id):
+    props = {
+        "driver": "org.postgresql.Driver",
+        "user": "workshop",
+        "password": "dis_workshop"
+    }
+    if epoch_id == 0:
+        df.write.jdbc(url="jdbc:postgresql://localhost:5432/workshop",
+                      table="processed_data",
+                      mode="overwrite",
+                      properties=props)
+    else:
+        df.write.jdbc(url="jdbc:postgresql://localhost:5432/workshop",
+                      table="processed_data",
+                      mode="append",
+                      properties=props)
+
+
+query = grouped_df.writeStream.foreachBatch(foreach_batch_function).start()
 
 # query = grouped_df \
 #     .writeStream \
-#     .format("csv") \
 #     .outputMode("append") \
-#     .option("path", "export") \
-#     .option("checkpointLocation", "export/checkpoints") \
+#     .format("console") \
+#     .option("numRows", 1000) \
 #     .start()
+
+# For monitoring, open: http://localhost:4040/StreamingQuery/
 
 grouped_df.printSchema()
 
