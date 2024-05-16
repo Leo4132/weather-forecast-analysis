@@ -4,7 +4,7 @@ import socket
 import time
 
 
-DELAY_MS = 500
+DELAY_MS = 100
 
 def list_files(root_dir):
     files = []

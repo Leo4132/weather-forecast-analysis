@@ -13,14 +13,16 @@ MODEL_PATTERN = "^(.+?)_(?:" + "|".join(MODELS) + ")"
 
 spark = SparkSession \
     .builder \
-    .appName("StructuredNetworkWordCount") \
+    .appName("WeatherForecastAnalysis") \
+    .config("spark.sql.shuffle.partitions", 1) \
     .config("spark.executor.memory", "12g") \
     .config("spark.driver.memory", "8g") \
-    .master("local[*]") \
+    .config('spark.driver.extraJavaOptions', '-Duser.timezone=GMT') \
+    .config('spark.executor.extraJavaOptions', '-Duser.timezone=GMT') \
+    .config('spark.sql.session.timeZone', 'UTC') \
     .config("spark.jars", "lib/postgresql-42.7.3.jar") \
+    .master("local[*]") \
     .getOrCreate()
-
-spark.conf.set("spark.sql.shuffle.partitions", 1)
 
 raw_lines = spark \
     .readStream \
@@ -93,16 +95,17 @@ joined_df = measured_values_df.join(forecasted_values_df,
     .drop("value", "predicted_value", "f_variable", "f_model", "f_target_time")
 
 joined_df = joined_df \
-    .withColumn("forecast_window",
+    .withColumn("forecast_length",
                 when(joined_df.f_forecast_delta <= 24, "short")
                 .when((joined_df.f_forecast_delta > 24) & (joined_df.f_forecast_delta <= 72), "medium")
                 .otherwise("long")) \
     .drop("f_forecast_delta")
 
 grouped_df = joined_df \
-    .groupBy(window("target_time", "24 hours"), "location_id", "variable", "model", "forecast_window") \
+    .groupBy(window("target_time", "24 hours"), "location_id", "variable", "model", "forecast_length") \
     .avg("error") \
-    .withColumn("window_start", col("window.start")) \
+    .withColumnRenamed("avg(error)", "error") \
+    .withColumn("start_time", col("window.start")) \
     .drop("window")
 
 
