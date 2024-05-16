@@ -1,12 +1,22 @@
+from itertools import chain
+
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import col, from_json, explode, when, regexp_extract, to_timestamp, \
-    arrays_zip, unix_timestamp, abs, window, expr
+    arrays_zip, unix_timestamp, abs, window, expr, create_map, lit
 from pyspark.sql.types import StructField, ArrayType, IntegerType, FloatType, StructType, StringType
 
 PAST_ENTRIES = 12
 FUTURE_ENTRIES = 7 * 24
 MODELS = ("ecmwf_aifs025", "bom_access_global", "gfs_seamless", "icon_seamless")
 VARIABLES = ("surface_pressure", "cloud_cover", "relative_humidity_2m", "temperature_2m")
+LOCATIONS = {0: "Locarno", 1: "Davos", 2: "Sion", 3: "Zermatt", 4: "Altdorf", 5: "Dufourspitze", 6: "Basel", 7: "Zürich", 8: "Bern", 9: "Genf"}
+
+MAX_ERRORS = {
+    "surface_pressure": 5,
+    "cloud_cover": 40,
+    "relative_humidity_2m": 16,
+    "temperature_2m": 3
+}
 
 VARIABLE_PATTERN = "(?:" + "|".join(VARIABLES) + ")_(.+)$"
 MODEL_PATTERN = "^(.+?)_(?:" + "|".join(MODELS) + ")"
@@ -92,7 +102,7 @@ joined_df = measured_values_df.join(forecasted_values_df,
                                     """)
                                     ) \
     .withColumn("error", abs(col("value") - col("predicted_value"))) \
-    .drop("value", "predicted_value", "f_variable", "f_model", "f_target_time")
+    .drop("f_variable", "f_model", "f_target_time")  # "value", "predicted_value"
 
 joined_df = joined_df \
     .withColumn("forecast_length",
@@ -101,12 +111,23 @@ joined_df = joined_df \
                 .otherwise("long")) \
     .drop("f_forecast_delta")
 
+mapping_expr = create_map([lit(x) for x in chain(*LOCATIONS.items())])
 grouped_df = joined_df \
     .groupBy(window("target_time", "24 hours"), "location_id", "variable", "model", "forecast_length") \
-    .avg("error") \
+    .avg("error", "value", "predicted_value") \
     .withColumnRenamed("avg(error)", "error") \
+    .withColumnRenamed("avg(value)", "value") \
+    .withColumnRenamed("avg(predicted_value)", "predicted_value") \
     .withColumn("start_time", col("window.start")) \
-    .drop("window")
+    .withColumn("location", mapping_expr[col("location_id")]) \
+    .drop("window", "location_id") \
+    .withColumn("scaled_error",
+                when(col("variable") == "surface_pressure", col("error") * (100 / MAX_ERRORS["surface_pressure"]))
+                .when(col("variable") == "cloud_cover", col("error") * (100 / MAX_ERRORS["cloud_cover"]))
+                .when(col("variable") == "relative_humidity_2m", col("error") * (100 / MAX_ERRORS["relative_humidity_2m"]))
+                .when(col("variable") == "temperature_2m", col("error") * (100 / MAX_ERRORS["temperature_2m"]))
+                .otherwise(col("error"))) \
+    .withColumn("scaled_error",  when(col("scaled_error") > 100, 100).otherwise(col("scaled_error")))
 
 
 def foreach_batch_function(df, epoch_id):
