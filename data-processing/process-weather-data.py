@@ -5,19 +5,20 @@ from pyspark.sql.functions import col, from_json, explode, when, regexp_extract,
     arrays_zip, unix_timestamp, abs, window, expr, create_map, lit
 from pyspark.sql.types import StructField, ArrayType, IntegerType, FloatType, StructType, StringType
 
-
-DB_IP = "172.31.49.1"
+DB_IP = "172.31.49.1"  # Result Database address
 PAST_ENTRIES = 12
 FUTURE_ENTRIES = 7 * 24
 MODELS = ("ecmwf_aifs025", "bom_access_global", "gfs_seamless", "icon_seamless")
 VARIABLES = ("surface_pressure", "cloud_cover", "relative_humidity_2m", "temperature_2m")
-LOCATIONS = {0: "Locarno", 1: "Davos", 2: "Sion", 3: "Zermatt", 4: "Altdorf", 5: "Dufourspitze", 6: "Basel", 7: "Zürich", 8: "Bern", 9: "Genf"}
+LOCATIONS = {0: "Locarno", 1: "Davos", 2: "Sion", 3: "Zermatt", 4: "Altdorf", 5: "Dufourspitze", 6: "Basel",
+             7: "Zürich", 8: "Bern", 9: "Genf"}
 
-MAX_ERRORS = {
-    "surface_pressure": 5,
-    "cloud_cover": 40,
-    "relative_humidity_2m": 16,
-    "temperature_2m": 3
+# We use the 97-th percentile of the errors averaged over a day to make the different variables comparable
+RESCALE_ERRORS = {
+    "surface_pressure": 3.9,
+    "cloud_cover": 46.7,
+    "relative_humidity_2m": 13.9,
+    "temperature_2m": 2.7
 }
 
 VARIABLE_PATTERN = "(?:" + "|".join(VARIABLES) + ")_(.+)$"
@@ -124,12 +125,11 @@ grouped_df = joined_df \
     .withColumn("location", mapping_expr[col("location_id")]) \
     .drop("window", "location_id") \
     .withColumn("scaled_error",
-                when(col("variable") == "surface_pressure", col("error") * (100 / MAX_ERRORS["surface_pressure"]))
-                .when(col("variable") == "cloud_cover", col("error") * (100 / MAX_ERRORS["cloud_cover"]))
-                .when(col("variable") == "relative_humidity_2m", col("error") * (100 / MAX_ERRORS["relative_humidity_2m"]))
-                .when(col("variable") == "temperature_2m", col("error") * (100 / MAX_ERRORS["temperature_2m"]))
-                .otherwise(col("error"))) \
-    .withColumn("scaled_error",  when(col("scaled_error") > 100, 100).otherwise(col("scaled_error")))
+                when(col("variable") == "surface_pressure", col("error") * (100 / RESCALE_ERRORS["surface_pressure"]))
+                .when(col("variable") == "cloud_cover", col("error") * (100 / RESCALE_ERRORS["cloud_cover"]))
+                .when(col("variable") == "relative_humidity_2m", col("error") * (100 / RESCALE_ERRORS["relative_humidity_2m"]))
+                .when(col("variable") == "temperature_2m", col("error") * (100 / RESCALE_ERRORS["temperature_2m"]))
+                .otherwise(col("error")))
 
 
 def foreach_batch_function(df, epoch_id):
