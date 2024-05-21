@@ -5,6 +5,8 @@ from pyspark.sql.functions import col, from_json, explode, when, regexp_extract,
     arrays_zip, unix_timestamp, abs, window, expr, create_map, lit
 from pyspark.sql.types import StructField, ArrayType, IntegerType, FloatType, StructType, StringType
 
+
+DB_IP = "172.31.49.1"
 PAST_ENTRIES = 12
 FUTURE_ENTRIES = 7 * 24
 MODELS = ("ecmwf_aifs025", "bom_access_global", "gfs_seamless", "icon_seamless")
@@ -25,14 +27,15 @@ spark = SparkSession \
     .builder \
     .appName("WeatherForecastAnalysis") \
     .config("spark.sql.shuffle.partitions", 1) \
-    .config("spark.executor.memory", "12g") \
-    .config("spark.driver.memory", "8g") \
+    .config("spark.executor.memory", "4g") \
+    .config("spark.driver.memory", "3g") \
     .config('spark.driver.extraJavaOptions', '-Duser.timezone=GMT') \
     .config('spark.executor.extraJavaOptions', '-Duser.timezone=GMT') \
     .config('spark.sql.session.timeZone', 'UTC') \
-    .config("spark.jars", "lib/postgresql-42.7.3.jar") \
-    .master("local[*]") \
+    .master("yarn") \
     .getOrCreate()
+
+spark.sparkContext.setLogLevel("WARN")
 
 raw_lines = spark \
     .readStream \
@@ -77,7 +80,6 @@ parsed_df = raw_lines.select(explode(from_json("value", json_schema)).alias("par
     .withColumn("forecast_delta",
                 ((unix_timestamp("target_time") - unix_timestamp('creation_time')) / 3600).cast("int"))
 
-# TODO: check whether past values are correct
 measured_values_df = parsed_df.filter(col("forecast_delta") == 0) \
     .drop("creation_time", "forecast_delta") \
     .withWatermark("target_time", "1 hours")
@@ -133,31 +135,22 @@ grouped_df = joined_df \
 def foreach_batch_function(df, epoch_id):
     props = {
         "driver": "org.postgresql.Driver",
-        "user": "workshop",
+        "user": "postgres",
         "password": "dis_workshop"
     }
     if epoch_id == 0:
-        df.write.jdbc(url="jdbc:postgresql://localhost:5432/workshop",
+        df.write.jdbc(url=f"jdbc:postgresql://{DB_IP}:5432/workshop",
                       table="processed_data",
                       mode="overwrite",
                       properties=props)
     else:
-        df.write.jdbc(url="jdbc:postgresql://localhost:5432/workshop",
+        df.write.jdbc(url=f"jdbc:postgresql://{DB_IP}:5432/workshop",
                       table="processed_data",
                       mode="append",
                       properties=props)
 
 
 query = grouped_df.writeStream.foreachBatch(foreach_batch_function).start()
-
-# query = grouped_df \
-#     .writeStream \
-#     .outputMode("append") \
-#     .format("console") \
-#     .option("numRows", 1000) \
-#     .start()
-
-# For monitoring, open: http://localhost:4040/StreamingQuery/
 
 grouped_df.printSchema()
 

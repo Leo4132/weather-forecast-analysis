@@ -3,8 +3,8 @@ import os
 import socket
 import time
 
+DELAY_MS = 1000
 
-DELAY_MS = 100
 
 def list_files(root_dir):
     files = []
@@ -19,6 +19,7 @@ def list_files(root_dir):
                 continue
             with open(file_path, 'r') as f:
                 files.append((file, json.load(f)))
+    files.sort(key=lambda x: x[0])
     return files
 
 
