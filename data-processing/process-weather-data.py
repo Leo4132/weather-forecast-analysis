@@ -38,6 +38,7 @@ spark = SparkSession \
 
 spark.sparkContext.setLogLevel("WARN")
 
+# Defining a TCP socket input source (alternatively, a file source could be used if the processing should run continuously)
 raw_lines = spark \
     .readStream \
     .format("socket") \
@@ -45,6 +46,7 @@ raw_lines = spark \
     .option("port", 12345) \
     .load()
 
+# Define the JSON schema of the API responses
 hourly_fields = [StructField("time", ArrayType(StringType()))]
 hourly_units_fields = [StructField("time", StringType())]
 for model in MODELS:
@@ -52,6 +54,7 @@ for model in MODELS:
         name = f"{variable}_{model}"
         hourly_fields.append(StructField(name, ArrayType(FloatType())))
         hourly_units_fields.append(StructField(name, StringType()))
+
 json_schema = ArrayType(
     StructType([
         StructField("location_id", IntegerType()),
@@ -59,8 +62,9 @@ json_schema = ArrayType(
     ])
 )
 
-# Each location becomes its own row with a location id from 0 to 9.
-# target_time represents the time the forecast (and historical) data was created
+# Each combination of location, creation_time, target_time, model and variable becomes its own row.
+# creation_time represents the time the forecast (and historical) data was created
+# target_time represents the time for which the forecast predicts (and historical data measures) a variable
 parsed_df = raw_lines.select(explode(from_json("value", json_schema)).alias("parsed_json")) \
     .select("parsed_json.*") \
     .withColumn("location_id", when(col("location_id").isNull(), 0).otherwise(col("location_id"))) \
@@ -81,6 +85,7 @@ parsed_df = raw_lines.select(explode(from_json("value", json_schema)).alias("par
     .withColumn("forecast_delta",
                 ((unix_timestamp("target_time") - unix_timestamp('creation_time')) / 3600).cast("int"))
 
+# split up parsed_df into measured and forecasted values
 measured_values_df = parsed_df.filter(col("forecast_delta") == 0) \
     .drop("creation_time", "forecast_delta") \
     .withWatermark("target_time", "1 hours")
@@ -95,6 +100,7 @@ forecasted_values_df = parsed_df.filter((col("forecast_delta") > 0) & (col("valu
     .withColumnRenamed("forecast_delta", "f_forecast_delta") \
     .withWatermark("f_creation_time", "1 hours")
 
+# join forecasts with actual measured values and compute the error
 joined_df = measured_values_df.join(forecasted_values_df,
                                     expr(f"""
                                     location_id = f_location_id AND 
@@ -107,6 +113,8 @@ joined_df = measured_values_df.join(forecasted_values_df,
     .withColumn("error", abs(col("value") - col("predicted_value"))) \
     .drop("f_variable", "f_model", "f_target_time")  # "value", "predicted_value"
 
+# forecast_delta has a resolution of 1 hour, which is too fine for further analysis.
+# We instead introduce "forecast_length" (short / medium / long)
 joined_df = joined_df \
     .withColumn("forecast_length",
                 when(joined_df.f_forecast_delta <= 24, "short")
@@ -114,6 +122,11 @@ joined_df = joined_df \
                 .otherwise("long")) \
     .drop("f_forecast_delta")
 
+# Perform a windowed grouped aggregation
+# - tumbling window of width 24 hours
+# - grouping columns are "location_id", "variable", "model" and "forecast_length"
+# The error is aggregated by calculating the average in each group.
+# Additionally, a scaled error is computed that makes the different variables comparable
 mapping_expr = create_map([lit(x) for x in chain(*LOCATIONS.items())])
 grouped_df = joined_df \
     .groupBy(window("target_time", "24 hours"), "location_id", "variable", "model", "forecast_length") \
@@ -132,6 +145,7 @@ grouped_df = joined_df \
                 .otherwise(col("error")))
 
 
+# Write row to persistent storage (Postgres DB)
 def foreach_batch_function(df, epoch_id):
     props = {
         "driver": "org.postgresql.Driver",
@@ -139,11 +153,13 @@ def foreach_batch_function(df, epoch_id):
         "password": "dis_workshop"
     }
     if epoch_id == 0:
+        # drop all existing rows
         df.write.jdbc(url=f"jdbc:postgresql://{DB_IP}:5432/workshop",
                       table="processed_data",
                       mode="overwrite",
                       properties=props)
     else:
+        # Append rows to existing rows
         df.write.jdbc(url=f"jdbc:postgresql://{DB_IP}:5432/workshop",
                       table="processed_data",
                       mode="append",
