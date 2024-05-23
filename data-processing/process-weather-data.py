@@ -27,7 +27,7 @@ MODEL_PATTERN = "^(.+?)_(?:" + "|".join(MODELS) + ")"
 spark = SparkSession \
     .builder \
     .appName("WeatherForecastAnalysis") \
-    .config("spark.sql.shuffle.partitions", 1) \
+    .config("spark.sql.shuffle.partitions", 10) \
     .config("spark.executor.memory", "4g") \
     .config("spark.driver.memory", "3g") \
     .config('spark.driver.extraJavaOptions', '-Duser.timezone=GMT') \
