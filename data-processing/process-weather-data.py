@@ -5,6 +5,10 @@ from pyspark.sql.functions import col, from_json, explode, when, regexp_extract,
     arrays_zip, unix_timestamp, abs, window, expr, create_map, lit
 from pyspark.sql.types import StructField, ArrayType, IntegerType, FloatType, StructType, StringType
 
+
+# This script performs the actual data processing. To start it you can use 'run-weather-forecast-analysis.sh'.
+# Make sure that the Database address and password is set and the JDBC driver is located in your home directory.
+
 DB_IP = "172.31.49.1"  # Result Database address
 PAST_ENTRIES = 12
 FUTURE_ENTRIES = 7 * 24

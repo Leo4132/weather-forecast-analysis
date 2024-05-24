@@ -3,7 +3,12 @@ import os
 import socket
 import time
 
-DELAY_MS = 1000
+# This script can be used to simulate streaming data from prerecorded data located in a folder "data"
+# in the parent directory.
+# For this, a TCP socket server is started that listens for incoming connections.
+# When a client connects, the files are sent in order of their file name.
+
+DELAY_MS = 1000  # delay between two data stream elements
 
 
 def list_files(root_dir):

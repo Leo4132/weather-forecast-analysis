@@ -4,6 +4,10 @@ from datetime import datetime, timedelta
 import os
 
 
+# This script performs a single api request for all locations, models and variables.
+# The time used is the start of the current hour.
+# To continuously fetch data every hour, you can use a cron job. For example:
+# 50 * * * * /usr/bin/python3  ̃/fetch-weather-data.py
 def write_to_disk(current_datetime, data):
     dirname = os.path.dirname(__file__)
     folder_path = os.path.join(dirname, "data", ".", current_datetime.strftime("%Y-%m-%d"))
@@ -18,13 +22,11 @@ def write_to_disk(current_datetime, data):
 def fetch_data():
     headers = {'Accept': 'application/json'}
 
-    # Make sure all required weather variables are listed here
-    # The order of variables in hourly or daily is important to assign them correctly below
     url = "https://api.open-meteo.com/v1/forecast"
 
     models = ["ecmwf_aifs025", "bom_access_global", "gfs_seamless", "icon_seamless"]
     locations = [(46.1709, 8.7995),  # Locarno
-                 (46.8043,  9.8372),  # Davos
+                 (46.8043, 9.8372),  # Davos
                  (46.2274, 7.3556),  # Sion
                  (46.02, 7.7486),  # Zermatt
                  (46.8804, 8.6444),  # Altdorf
